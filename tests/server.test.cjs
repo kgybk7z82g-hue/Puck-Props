@@ -8,7 +8,6 @@ test('server assets, API allowlist, proxy errors and analytics routes',async()=>
  const port=4184;
  const mock=`global.fetch=async input=>{
   const url=new URL(input),p=url.pathname;
-  if(p==='/stats/rest/en/skater/realtime')return Response.json({data:[{playerId:1,skaterFullName:'Test Player',teamAbbrevs:'TOR',otGoals:2,emptyNetGoals:4}],total:1});
   if(p==='/stats/rest/en/team/penalties')return Response.json({data:[{teamId:10,penaltyMinutes:120}]});
   if(p==='/stats/rest/en/team/summary')return Response.json({data:[{teamId:10,teamFullName:'Toronto Maple Leafs',gamesPlayed:10,wins:6,losses:3,otLosses:1,points:13,goalsFor:35,goalsAgainst:25,shotsForPerGame:30,shotsAgainstPerGame:28,powerPlayPct:.25,penaltyKillPct:.8}]});
   if(p.includes('/playerData/'))return new Response('team,season,situation,games_played,gameId,gameDate,iceTime,xGoalsFor,xGoalsAgainst,goalsFor,goalsAgainst,highDangerShotsFor,highDangerShotsAgainst\\nTOR,2026,5on5,1,2026020001,20261001,2800,2,1,3,1,4,2');
@@ -17,7 +16,8 @@ test('server assets, API allowlist, proxy errors and analytics routes',async()=>
   if(p.includes('/player/999/'))throw Error('Simulated upstream failure');
   if(p.includes('/player/998/'))return new Response(JSON.stringify({error:'Unavailable'}),{status:503,headers:{'Content-Type':'application/json'}});
   if(p.includes('/roster/TOR/current'))return Response.json({forwards:[{id:8478402},{id:3}],defensemen:[],goalies:[]});
-  if(p.includes('/club-schedule-season/'))return Response.json({games:[]});
+  if(p.includes('/club-schedule-season/'))return Response.json({games:p.endsWith('/20252026')?[{id:2025020001,gameType:2,gameState:'OFF',homeTeam:{id:10,abbrev:'TOR'},awayTeam:{id:20,abbrev:'BOS'}}]:[]});
+  if(p.endsWith('/play-by-play'))return Response.json({rosterSpots:[{playerId:1,firstName:{default:'Test'},lastName:{default:'Player'},teamAbbrev:'TOR'}],plays:[...Array.from({length:2},()=>({typeDescKey:'goal',periodDescriptor:{periodType:'OT'},details:{scoringPlayerId:1,eventOwnerTeamId:10,goalieInNetId:88}})),...Array.from({length:4},()=>({typeDescKey:'goal',periodDescriptor:{periodType:'REG'},details:{scoringPlayerId:1,eventOwnerTeamId:10}}))]});
   if(p.includes('/search/player')){if(url.searchParams.get('active')!=='true')throw Error('Active player filter missing');return Response.json([{playerId:8478402,name:'Test Player',teamAbbrev:'TOR',active:true},{playerId:2,name:'Prospect',teamAbbrev:'TOR',active:true},{playerId:3,name:'Retired',teamAbbrev:'TOR',active:false}]);}
   return Response.json({games:[],standings:[],gameLog:[],forwards:[],playerByGameStats:{}});
  };require('./server.js');`;
@@ -30,10 +30,7 @@ test('server assets, API allowlist, proxy errors and analytics routes',async()=>
    if(route.startsWith('/api/'))assert.equal(typeof await r.json(),'object',route);
   }
   const leaders=await(await fetch(base+'/api/goal-leaders/20252026')).json();assert.equal(leaders.overtime[0].goals,2);assert.equal(leaders.emptyNet[0].goals,4);assert.equal((await fetch(base+'/api/goal-leaders/bad')).status,404);
-  const power=await(await fetch(base+'/api/power-rankings/20252026')).json();assert.deepEqual(power.rows,[{id:10,name:'Toronto Maple Leafs',gamesPlayed:10,pp:.25,pk:.8,goals:35,goalsAgainst:25,shotsForPerGame:30,shotsAgainstPerGame:28,wins:6,losses:3,otLosses:1,points:13,penaltyMinutes:120}]);
-  const strength=await(await fetch(base+'/api/underlying-strength/20262027')).json();assert.equal(strength.rows[0].xGoalsShare,2/3);
-  const trend=await(await fetch(base+'/api/underlying-strength/20262027/TOR')).json();assert.equal(trend.lastTen.games,1);
-  for(const route of ['/api/underlying-strength/20262029','/api/underlying-strength/20262027/BAD','/api/underlying-strength/invalid'])assert.equal((await fetch(base+route)).status,400);
+  const power=await(await fetch(base+'/api/power-rankings/20252026')).json();assert.deepEqual(power.rows,[{id:10,name:'Toronto Maple Leafs',abbrev:'TOR',gamesPlayed:10,pp:.25,pk:.8,goals:35,goalsAgainst:25,shotsForPerGame:30,shotsAgainstPerGame:28,wins:6,losses:3,otLosses:1,points:13,penaltyMinutes:120,backToBack:{games:0,wins:0,losses:0,otLosses:0}}]);
   const search=await(await fetch(base+'/api/player-search?q=Test')).json();assert.deepEqual(search.map(p=>p.playerId),[8478402]);
   const defense=await(await fetch(base+'/api/team-defense/TOR/20262027')).json();assert.equal(defense.gamesProcessed,0);assert.equal(defense.allowed.Forwards.shots,0);
   const travel=await(await fetch(base+'/api/travel?team=TOR')).json();assert.equal(travel.team,'TOR');assert.deepEqual(travel.flights,[]);assert.equal(travel.recoveryHours,null);

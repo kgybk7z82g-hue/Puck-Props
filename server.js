@@ -11,10 +11,8 @@ const { createFirstGoalsService } = require('./firstgoals');
 const { createTravelService } = require('./travel');
 const { createDisruptionService } = require('./disruptions');
 const { createInjuryService } = require('./injuries');
-const { createUnderlyingStrengthService } = require('./underlying-strength');
-const getUnderlyingStrength = createUnderlyingStrengthService();
 const { createGoalLeadersService } = require('./goal-leaders');
-const getGoalLeaders = createGoalLeadersService({get:nhlStatsJson});
+
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT) || 4173;
 const HOST = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
@@ -116,6 +114,7 @@ const startingGoalieCache = new Map();
 
 const teamCodeByName = new Map([['anaheim ducks','ANA'],['boston bruins','BOS'],['buffalo sabres','BUF'],['calgary flames','CGY'],['carolina hurricanes','CAR'],['chicago blackhawks','CHI'],['colorado avalanche','COL'],['columbus blue jackets','CBJ'],['dallas stars','DAL'],['detroit red wings','DET'],['edmonton oilers','EDM'],['florida panthers','FLA'],['los angeles kings','LAK'],['minnesota wild','MIN'],['montreal canadiens','MTL'],['nashville predators','NSH'],['new jersey devils','NJD'],['new york islanders','NYI'],['new york rangers','NYR'],['ottawa senators','OTT'],['philadelphia flyers','PHI'],['pittsburgh penguins','PIT'],['san jose sharks','SJS'],['seattle kraken','SEA'],['st. louis blues','STL'],['utah mammoth','UTA'],['tampa bay lightning','TBL'],['toronto maple leafs','TOR'],['vancouver canucks','VAN'],['vegas golden knights','VGK'],['washington capitals','WSH'],['winnipeg jets','WPG']]);
 
+const getGoalLeaders = createGoalLeadersService({get:nhlJson,teams:[...new Set(teamCodeByName.values())]});
 const getInjuries = createInjuryService({teamCodes:teamCodeByName});
 const getDisruptions = createDisruptionService({teams:teamCodeByName,getNhl:nhlJson});
 async function topTenJson(endpoint){
@@ -476,14 +475,6 @@ const server = http.createServer(async (req, res) => {
   if (firstGoalsMatch) {
     try { return send(res,200,JSON.stringify(await getFirstGoals(firstGoalsMatch[1])),'application/json; charset=utf-8'); }
     catch(error) { return send(res,502,JSON.stringify({error:error.message}),'application/json; charset=utf-8'); }
-  }
-  const strengthMatch = url.pathname.match(/^\/api\/underlying-strength\/([^/]+)(?:\/([^/]+))?$/);
-  if (strengthMatch) {
-    const [,season,team='']=strengthMatch;
-    if(!/^\d{8}$/.test(season)||Number(season.slice(4))!==Number(season.slice(0,4))+1||Number(season.slice(0,4))<2008||Number(season.slice(0,4))>new Date().getUTCFullYear())return send(res,400,JSON.stringify({error:'Invalid season.'}),'application/json; charset=utf-8');
-    if(team&&!/^(ANA|ARI|BOS|BUF|CAR|CBJ|CGY|CHI|COL|DAL|DET|EDM|FLA|LAK|MIN|MTL|NJD|NSH|NYI|NYR|OTT|PHI|PIT|SEA|SJS|STL|TBL|TOR|UTA|VAN|VGK|WPG|WSH)$/.test(team))return send(res,400,JSON.stringify({error:'Unknown NHL team.'}),'application/json; charset=utf-8');
-    try{return send(res,200,JSON.stringify(await getUnderlyingStrength(season,team)),'application/json; charset=utf-8');}
-    catch(error){return send(res,502,JSON.stringify({error:error.message||'Underlying strength data unavailable. Please retry.'}),'application/json; charset=utf-8');}
   }
   const powerMatch = url.pathname.match(/^\/api\/power-rankings\/(\d{8})$/);
   if (powerMatch) {
