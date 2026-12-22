@@ -1,5 +1,5 @@
-const CACHE='puck-props-v73';
-const SHELL=['./','./index.html','./app.js?v=73','./manifest.json','./icon-raised-512.png','./icon-raised-192.png'];
+const CACHE='puck-props-v74';
+const SHELL=['./','./index.html','./app.js?v=74','./manifest.json','./icon.svg','./icon-raised-512.png','./icon-raised-192.png'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
  const keys=await caches.keys();await Promise.all(keys.filter(key=>key.startsWith('puck-props-')&&key!==CACHE).map(key=>caches.delete(key)));await self.clients.claim();
@@ -16,3 +16,4 @@ self.addEventListener('fetch',event=>{
  if(!['/app.js','/manifest.json','/icon.svg','/icon-raised-512.png','/icon-raised-192.png'].includes(url.pathname))return;
  event.respondWith(caches.match(request).then(cached=>cached||fetch(request)));
 });
+
