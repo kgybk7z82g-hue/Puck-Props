@@ -19,7 +19,6 @@ const HOST = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
 const STATIC = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
-  ['/matchup.js', ['matchup.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/manifest.json', ['manifest.json', 'application/manifest+json']],
   ['/icon.svg', ['icon.svg', 'image/svg+xml']],
@@ -576,7 +575,7 @@ const server = http.createServer(async (req, res) => {
     const body = fs.readFileSync(path.join(ROOT, file[0]));
     res.writeHead(200, {
       'Content-Type': file[1],
-      'Cache-Control': ['index.html', 'app.js', 'matchup.js', 'sw.js'].includes(file[0]) ? 'no-cache' : 'public, max-age=300',
+      'Cache-Control': ['index.html', 'app.js', 'sw.js'].includes(file[0]) ? 'no-cache' : 'public, max-age=300',
       'X-Content-Type-Options': 'nosniff',
     });
     res.end(body);
