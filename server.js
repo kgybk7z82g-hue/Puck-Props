@@ -28,7 +28,10 @@ const powerRankingsCache = new Map();
 async function getPowerRankingStats(season) {
   const cached = powerRankingsCache.get(season);
   if (cached?.expires > Date.now()) return cached.value;
-  const query=`?isAggregate=false&isGame=false&start=0&limit=-1&cayenneExp=seasonId=${season}%20and%20gameTypeId=2`;
+  // The NHL Stats API now requires its canonical report query shape: a
+  // bounded season range, canonical filter ordering, explicit JSON sort, and
+  // a page size no larger than 100.
+  const query=`?isAggregate=false&isGame=false&start=0&limit=100&sort=%5B%7B%22property%22%3A%22teamId%22%2C%22direction%22%3A%22ASC%22%7D%5D&cayenneExp=gameTypeId=2%20and%20seasonId%3C%3D${season}%20and%20seasonId%3E%3D${season}`;
   const [summary,penalties]=await Promise.allSettled(['summary','penalties'].map(report=>nhlStatsJson(`https://api.nhle.com/stats/rest/en/team/${report}${query}`)));
   if(summary.status!=='fulfilled')throw Error('Team statistics were not returned.');
   const data=summary.value,penaltyRows=penalties.status==='fulfilled'&&Array.isArray(penalties.value.data)?new Map(penalties.value.data.map(t=>[t.teamId,t])):new Map();
