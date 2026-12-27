@@ -9,6 +9,7 @@ const { parseGoaliePost, mergeGoalies } = require('./goaliepost');
 const { createTopTenService } = require('./topten');
 const { createFirstGoalsService } = require('./firstgoals');
 const { createTravelService } = require('./travel');
+const { createGoalLeadersService } = require('./goal-leaders');
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT) || 4173;
 const HOST = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
@@ -25,6 +26,25 @@ const teamSpecialCache = new Map();
 const teamPeriodCache = new Map();
 const powerRankingsCache = new Map();
 
+function backToBackRecord(games, teamAbbrev) {
+  const completed = (games || []).filter(game => game.gameType === 2 && ['OFF', 'FINAL'].includes(game.gameState) && game.gameDate && game.homeTeam?.score != null && game.awayTeam?.score != null).sort((a,b) => a.gameDate.localeCompare(b.gameDate));
+  const record = { wins:0, losses:0, otLosses:0, games:0 };
+  for (let i=1;i<completed.length;i++) {
+    const previous=completed[i-1],game=completed[i];
+    const priorDay=new Date(Date.parse(game.gameDate+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+    if (previous.gameDate !== priorDay) continue;
+    const team=game.homeTeam?.abbrev===teamAbbrev ? game.homeTeam : game.awayTeam?.abbrev===teamAbbrev ? game.awayTeam : null;
+    if(!team)continue;
+    const opponent=team===game.homeTeam?game.awayTeam:game.homeTeam;
+    if (team.score==null || opponent.score==null || team.score===opponent.score) continue;
+    record.games++;
+    if (team.score>opponent.score) record.wins++;
+    else if (game.gameOutcome?.lastPeriodType==='OT' || game.gameOutcome?.lastPeriodType==='SO') record.otLosses++;
+    else record.losses++;
+  }
+  return record;
+}
+
 async function getPowerRankingStats(season) {
   const cached = powerRankingsCache.get(season);
   if (cached?.expires > Date.now()) return cached.value;
@@ -37,7 +57,11 @@ async function getPowerRankingStats(season) {
   const data=summary.value,penaltyRows=penalties.status==='fulfilled'&&Array.isArray(penalties.value.data)?new Map(penalties.value.data.map(t=>[t.teamId,t])):new Map();
   if (!Array.isArray(data.data)) throw new Error('Team statistics were not returned.');
   const finite = value => value != null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
-  const rows = data.data.map(t => ({id:t.teamId,name:t.teamFullName,gamesPlayed:finite(t.gamesPlayed),pp:finite(t.powerPlayPct),pk:finite(t.penaltyKillPct),goals:finite(t.goalsFor),shotsForPerGame:finite(t.shotsForPerGame),shotsAgainstPerGame:finite(t.shotsAgainstPerGame),penaltyMinutes:finite(penaltyRows.get(t.teamId)?.penaltyMinutes)}));
+  const historicalAbbreviations={'arizona coyotes':'ARI','phoenix coyotes':'ARI','utah hockey club':'UTA'};
+  const rows = data.data.map(t => {const name=String(t.teamFullName).toLowerCase();return {id:t.teamId,name:t.teamFullName,abbrev:teamCodeByName.get(name)||historicalAbbreviations[name],gamesPlayed:finite(t.gamesPlayed),pp:finite(t.powerPlayPct),pk:finite(t.penaltyKillPct),goals:finite(t.goalsFor),shotsForPerGame:finite(t.shotsForPerGame),shotsAgainstPerGame:finite(t.shotsAgainstPerGame),penaltyMinutes:finite(penaltyRows.get(t.teamId)?.penaltyMinutes)}});
+  let next=0;
+  const worker=async()=>{while(next<rows.length){const row=rows[next++];try{const schedule=await nhlJson(`/club-schedule-season/${row.abbrev}/${season}`);row.backToBack=backToBackRecord(schedule.games,row.abbrev)}catch{row.backToBack=null}}};
+  await Promise.all(Array.from({length:Math.min(8,rows.length)},worker));
   const result = {season,rows,updatedAt:new Date().toISOString()};
   powerRankingsCache.set(season,{value:result,expires:Date.now()+5*60000});
   return result;
@@ -95,6 +119,7 @@ async function topTenJson(endpoint){
 const topTenService=createTopTenService({get:topTenJson,teams:[...teamCodeByName.values()]});
 
 const getFirstGoals = createFirstGoalsService({get:nhlJson,teams:[...teamCodeByName.values()]});
+const getGoalLeaders = createGoalLeadersService({get:nhlJson,teams:[...teamCodeByName.values()]});
 const getTravel = createTravelService({getNhl:nhlJson,teams:[...teamCodeByName.values()],fetchJson:async url=>{
   const response=await fetch(url,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(15000)});
   if(!response.ok)throw Error('NHL Flights is unavailable (HTTP '+response.status+'). Please retry shortly.');
@@ -173,6 +198,7 @@ function apiTarget(url) {
     const target = new URL('https://search.d3.nhle.com/api/v1/search/player');
     target.searchParams.set('culture', 'en-us');
     target.searchParams.set('limit', '12');
+    target.searchParams.set('active', 'true');
     target.searchParams.set('q', query);
     return target;
   }
@@ -180,7 +206,7 @@ function apiTarget(url) {
   const prefix = '/api/nhl/v1';
   if (!url.pathname.startsWith(prefix + '/')) return undefined;
   const endpoint = url.pathname.slice(prefix.length);
-  const allowed = /^\/(?:score\/\d{4}-\d{2}-\d{2}|standings\/now|player\/\d+\/landing|player\/\d+\/game-log\/\d{8}\/[23]|roster\/[A-Z]{3}\/current|club-schedule-season\/[A-Z]{3}\/(?:now|\d{8})|gamecenter\/\d+\/boxscore)$/;
+  const allowed = /^\/(?:score\/\d{4}-\d{2}-\d{2}|standings\/now|player\/\d+\/landing|player\/\d+\/game-log\/\d{8}\/[23]|roster\/[A-Z]{3}\/current|club-schedule-season\/[A-Z]{3}\/(?:now|\d{8})|gamecenter\/\d+\/(?:boxscore|play-by-play))$/;
   if (!allowed.test(endpoint)) return null;
   return new URL('https://api-web.nhle.com/v1' + endpoint);
 }
@@ -393,6 +419,11 @@ const server = http.createServer(async (req, res) => {
   if (firstGoalsMatch) {
     try { return send(res,200,JSON.stringify(await getFirstGoals(firstGoalsMatch[1])),'application/json; charset=utf-8'); }
     catch(error) { return send(res,502,JSON.stringify({error:error.message}),'application/json; charset=utf-8'); }
+  }
+  const goalLeadersMatch = url.pathname.match(/^\/api\/goal-leaders\/(\d{8})$/);
+  if (goalLeadersMatch) {
+    try { return send(res,200,JSON.stringify(await getGoalLeaders(goalLeadersMatch[1])),'application/json; charset=utf-8'); }
+    catch(error) { return send(res,502,JSON.stringify({error:error.message||'Could not load goal leaders.'}),'application/json; charset=utf-8'); }
   }
   const powerMatch = url.pathname.match(/^\/api\/power-rankings\/(\d{8})$/);
   if (powerMatch) {

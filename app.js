@@ -40,7 +40,7 @@ function status(id,msg,type=''){const el=$(id);el.textContent=msg;const pending=
 async function fetchJson(url,timeout=4500){const response=await fetch(url,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(timeout)});if(!response.ok){let detail='';try{const body=await response.json();detail=body.error||body.message||''}catch{}throw Error(detail||`Request failed (HTTP ${response.status})`)}return response.json()}
 async function get(path,timeout=proxyServer?10000:3500){const url=path.startsWith('http')?path:proxyServer&&path.startsWith('/api/')?path:api+path;if(cache.has(url))return cache.get(url);const request=(async()=>{try{return await fetchJson(url,timeout)}catch(localError){if(proxyServer){const directNhl=url.startsWith('/api/nhl/v1/')?'https://api-web.nhle.com/v1'+url.slice('/api/nhl/v1'.length):'';if(!directNhl)throw localError;try{return await fetchJson(directNhl,3500)}catch{}const relays=['https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(directNhl),'https://api.allorigins.win/raw?url='+encodeURIComponent(directNhl)];try{return await Promise.any(relays.map(relay=>fetchJson(relay,4500)))}catch{if(localError.name==='TimeoutError')throw Error('The local NHL server and direct data feed both timed out.');if(localError instanceof TypeError)throw Error('Cannot reach the local Puck Props server or NHL data feed. Check that the server is running and your internet connection is available.');throw Error('Could not load NHL data from the local server or its fallback feeds.')}}const relays=['https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(url),'https://api.allorigins.win/raw?url='+encodeURIComponent(url)];try{return await Promise.any(relays.map(relay=>fetchJson(relay,4500)))}catch{throw Error('The NHL data service could not be reached. For reliable local access, launch the app with start.bat or run node server.js.')}}})();cache.set(url,request);try{return await request}catch(e){cache.delete(url);throw e}}
 function busy(btn,on,label){if(on){if(!btn.disabled)btn.dataset.label=btn.textContent;btn.textContent=label;btn.disabled=true}else{btn.textContent=btn.dataset.label||btn.textContent;btn.disabled=false}}
-document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.tab!=='teams'&&$('player').classList.contains('team-player-detail'))restoreTeamPlayerSections();document.querySelectorAll('[data-tab]').forEach(x=>{x.classList.toggle('active',x===b);if(x===b)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});['scores','picks','bets','travel','sameDay','topTen','firstGoals','history','teams','powerRankings','player'].forEach(id=>$(id).classList.toggle('hidden',id!==b.dataset.tab));if(b.dataset.tab==='teams'){renderTeamDirectory();if(!teamRows.length)loadTeams();else drawTeams()}}));
+document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.tab!=='teams'&&$('player').classList.contains('team-player-detail'))restoreTeamPlayerSections();document.querySelectorAll('[data-tab]').forEach(x=>{x.classList.toggle('active',x===b);if(x===b)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});['scores','picks','bets','travel','sameDay','topTen','firstGoals','goalLeaders','history','teams','powerRankings','player'].forEach(id=>$(id).classList.toggle('hidden',id!==b.dataset.tab));if(b.dataset.tab==='teams'){renderTeamDirectory();if(!teamRows.length)loadTeams();else drawTeams()}}));
 
 const winProjectionGames=new Map();let activeMatchupId='';
 async function loadWinProjections(date){try{const data=await fetchJson(`/api/win-projections/${encodeURIComponent(date)}`,22000);winProjectionGames.clear();for(const [id,p]of Object.entries(data.games||{}))winProjectionGames.set(id,p);return data}catch{winProjectionGames.clear();return null}}
@@ -65,7 +65,8 @@ $('loadScores').addEventListener('click',loadScores);$('scoreDate').addEventList
 $('loadScores').addEventListener('click',updateScoreboardLast10);$('scoreDate').addEventListener('change',updateScoreboardLast10);
 
 function playerName(p){return p.name||p.fullName||[p.firstName?.default||p.firstName,p.lastName?.default||p.lastName].filter(Boolean).join(' ')||'NHL Player'}
-function normalizePlayers(data){const items=Array.isArray(data)?data:(data?.players||data?.results||data?.suggestions||[]);return items.map(p=>({id:String(p.playerId??p.id??p.player_id??''),name:playerName(p),team:p.teamAbbrev||p.team?.abbrev||p.teamName||'',position:p.positionCode||p.position||'',headshot:p.headshot||p.image||''})).filter(p=>p.id&&p.name!=='NHL Player')}
+function normalizePlayers(data){const items=Array.isArray(data)?data:(data?.players||data?.results||data?.suggestions||[]);return items.filter(p=>[true,1,'true','1'].includes(p.active)).map(p=>({id:String(p.playerId??p.id??p.player_id??''),name:playerName(p),team:p.teamAbbrev||p.team?.abbrev||p.teamName||'',position:p.positionCode||p.position||'',headshot:p.headshot||p.image||''})).filter(p=>p.id&&p.name!=='NHL Player')}
+async function currentRosterPlayers(items){const rosters=new Map(await Promise.all([...new Set(items.map(p=>p.team).filter(team=>/^[A-Z]{3}$/.test(team)))].map(async team=>{try{const roster=await get('/roster/'+team+'/current');return [team,new Set(['forwards','defensemen','goalies'].flatMap(group=>roster[group]||[]).map(p=>String(p.id)))]}catch{return [team,new Set()]}})));return items.filter(p=>rosters.get(p.team)?.has(p.id))}
 function setupSearch(inputId,resultId,slot){
  const input=$(inputId),out=$(resultId);let timer;
  input.addEventListener('input',()=>{
@@ -75,8 +76,8 @@ function setupSearch(inputId,resultId,slot){
   out.innerHTML='<div class="loading-inline" role="status">Searching players…</div>';
   timer=setTimeout(async()=>{
    try{
-    const url=searchApi.startsWith('/')?`${searchApi}?q=${encodeURIComponent(q)}`:searchApi+'?culture=en-us&limit=12&q='+encodeURIComponent(q),items=normalizePlayers(await get(url));
-    if(!items.length){out.innerHTML='<div class="description">No matching players found.</div>';return}
+    const url=searchApi.startsWith('/')?`${searchApi}?q=${encodeURIComponent(q)}`:searchApi+'?culture=en-us&limit=12&active=true&q='+encodeURIComponent(q),items=await currentRosterPlayers(normalizePlayers(await get(url)));
+    if(!items.length){out.innerHTML='<div class="description">No matching active NHL players found.</div>';return}
     out.innerHTML=items.map((p,i)=>`<button class="player-choice" type="button" data-result="${slot}-${i}">${p.headshot?`<img src="${esc(p.headshot)}" alt="" loading="lazy">`:''}<span><b>${esc(p.name)}</b><small>${esc([p.team,p.position].filter(Boolean).join(' · ')||'NHL player')}</small></span></button>`).join('');
     items.forEach((p,i)=>$(resultId).querySelector(`[data-result="${slot}-${i}"]`).addEventListener('click',()=>{selectPlayer(slot,p);if(slot==='stats')loadPlayerStats(p)}));
     const exact=slot==='stats'?items.find(p=>p.name.trim().toLocaleLowerCase()===q.toLocaleLowerCase()):null;
@@ -354,7 +355,7 @@ $('betDate').value=dateStr(new Date());$('sameDayDate').value=$('betDate').value
 try{localStorage.removeItem('pp_odds_api_key');localStorage.removeItem('pp_players')}catch{}
 for(const id of ['betDate','sameDayDate'])$(id).addEventListener('change',()=>{$('betDate').value=$(id).value;$('sameDayDate').value=$(id).value;loadAutoDailyParlays(true)});
 for(const id of ['buildBetCombos','buildSameDayCombos'])$(id).addEventListener('click',()=>loadAutoDailyParlays(true));
-for(const tab of ['bets','sameDay'])document.querySelector(`[data-tab="${tab}"]`).addEventListener('click',()=>loadAutoDailyParlays());
+for(const tab of ['bets','sameDay']){const button=document.querySelector(`[data-tab="${tab}"]`);if(button)button.addEventListener('click',()=>loadAutoDailyParlays());}
 renderTeamDirectory();
 async function prepareDashboard(){
  const splash=$('startupLoader'),message=$('startupMessage');
@@ -426,11 +427,12 @@ function buildPowerRankings(rows){
 function renderPowerRankings(){
  const lists=buildPowerRankings(powerData.rows);
  $('powerColumns').innerHTML=[['combined','Power Rankings'],['pp','Power play (PP%)'],['pk','Penalty kill (PK%)'],['goals','Goals per game'],['shotsFor','Shots for per game'],['shotsAgainst','Shots against per game'],['penalties','Most penalized teams per game']].map(([key,label])=>`<div><h4>${label}</h4><div class="tablewrap"><table><thead><tr><th>Rank</th><th>Team</th><th>${key==='combined'?'Avg. rank':key==='goals'?'G/GP':key==='shotsFor'?'SF/GP':key==='shotsAgainst'?'SA/GP':key==='penalties'?'PIM/GP':'%'}</th></tr></thead><tbody>${lists[key].map(t=>`<tr><td>${t.rank}</td><td><b>${esc(t.name)}</b>${key==='combined'?`<div class="description">PP #${t.ppRank} · PK #${t.pkRank} · G/GP #${t.goalsRank}</div>`:key==='penalties'?`<div class="description">${t.penaltyMinutes.toLocaleString()} PIM · ${t.gamesPlayed} GP</div>`:''}</td><td>${key==='combined'?t.average.toFixed(2):key==='goals'?t.goalsPerGame.toFixed(2):key==='shotsFor'?t.shotsForPerGame.toFixed(2):key==='shotsAgainst'?t.shotsAgainstPerGame.toFixed(2):key==='penalties'?t.penaltyMinutesPerGame.toFixed(2):(t[key]*100).toFixed(1)+'%'}</td></tr>`).join('')}</tbody></table>${lists[key].length?'':'<div class="empty">No statistics available yet.</div>'}</div></div>`).join('');
- return lists;
+ const backToBack=powerData.rows.slice().sort((a,b)=>a.name.localeCompare(b.name));
+ $('powerColumns').insertAdjacentHTML('beforeend','<div><h4>Back-to-back record</h4><div class="tablewrap"><table><thead><tr><th>Team</th><th>W–L–OTL · Games</th></tr></thead><tbody>'+backToBack.map(t=>'<tr><td><b>'+esc(t.name)+'</b></td><td>'+(t.backToBack?t.backToBack.wins+'–'+t.backToBack.losses+'–'+t.backToBack.otLosses+' · '+t.backToBack.games+' GP':'Unavailable')+'</td></tr>').join('')+'</tbody></table>'+(backToBack.length?'':'<div class="empty">No statistics available yet.</div>')+'</div></div>'); return lists;
 }
 async function loadPowerRankings(){
  if(powerLoading)return;powerLoading=true;busy($('refreshPowerRankings'),true,'Loading…');const season=$('powerSeason').value;status('powerStatus','Loading NHL team rankings…');
- try{const data=await fetchJson(`/api/power-rankings/${season}`,20000);if($('powerSeason').value!==season)return;powerData=data;const lists=renderPowerRankings();status('powerStatus',`${season.slice(0,4)}–${season.slice(4)} regular season · ${lists.combined.length} teams with complete statistics · ${data.rows.length?'Updated '+new Date(data.updatedAt).toLocaleString():'No statistics available yet. Select a previous season.'}`,data.rows.length?'success':'')}
+ try{const data=await fetchJson(`/api/power-rankings/${season}`,60000);if($('powerSeason').value!==season)return;powerData=data;const lists=renderPowerRankings();status('powerStatus',`${season.slice(0,4)}–${season.slice(4)} regular season · ${lists.combined.length} teams with complete statistics · ${data.rows.length?'Updated '+new Date(data.updatedAt).toLocaleString():'No statistics available yet. Select a previous season.'}`,data.rows.length?'success':'')}
  catch(error){status('powerStatus',error.message,'error')}
  finally{powerLoading=false;busy($('refreshPowerRankings'),false);if($('powerSeason').value!==season)loadPowerRankings()}
 }
@@ -495,3 +497,20 @@ $('loadTravelPlayer').addEventListener('click',async()=>{
  }catch(error){if(team===$('travelTeam').value&&player===$('travelPlayer').value){$('travelPlayerSplits').innerHTML='';status('travelPlayerStatus',error.message,'error');}}
  finally{busy(button,false);}
 });
+
+let goalLeadersRequest=0;
+function renderGoalLeaders(data){
+ return [['overtime','Overtime goals'],['emptyNet','Empty-net goals']].map(([key,title])=>'<div><h4>'+title+'</h4><div class="tablewrap">'+(data[key].length?'<table><thead><tr><th>Rank</th><th>Player</th><th>Team</th><th>Goals</th></tr></thead><tbody>'+data[key].map(p=>'<tr><td>'+p.rank+'</td><td><b>'+esc(p.name)+'</b></td><td>'+esc(p.team)+'</td><td><b>'+p.goals+'</b></td></tr>').join('')+'</tbody></table>':'<div class="empty">No '+title.toLowerCase()+' scorers are available for this season yet.</div>')+'</div></div>').join('');
+}
+async function loadGoalLeaders(){
+ const request=++goalLeadersRequest,season=$('goalLeadersSeason').value,button=$('refreshGoalLeaders');
+ busy(button,true,'Loading…');$('goalLeadersOut').innerHTML='';status('goalLeadersStatus','Loading NHL overtime and empty-net goal leaders…');
+ try{const data=await fetchJson('/api/goal-leaders/'+season,20000);if(request!==goalLeadersRequest)return;
+  $('goalLeadersOut').innerHTML=renderGoalLeaders(data);const partial=data.failed||data.failedTeams;status('goalLeadersStatus',season.slice(0,4)+'–'+season.slice(4)+' regular season · '+data.gamesProcessed+' of '+data.gamesScheduled+' games checked'+(partial?' · Partial data: '+data.failed+' game feeds and '+data.failedTeams+' team schedules unavailable':'')+' · Updated '+new Date(data.updatedAt).toLocaleString(),partial?'':'success');
+ }catch(e){if(request===goalLeadersRequest)status('goalLeadersStatus',e.message,'error')}
+ finally{if(request===goalLeadersRequest)busy(button,false)}
+}
+$('goalLeadersSeason').innerHTML=$('firstGoalsSeason').innerHTML;
+$('goalLeadersSeason').addEventListener('change',loadGoalLeaders);
+$('refreshGoalLeaders').addEventListener('click',loadGoalLeaders);
+document.querySelector('[data-tab="goalLeaders"]').addEventListener('click',loadGoalLeaders);
