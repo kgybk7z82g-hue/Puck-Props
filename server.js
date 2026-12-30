@@ -343,13 +343,19 @@ async function getTeamSpecialStats(team, season) {
             }
           }
 
+          const shiftRows = shifts.data || [];
+
           for (const play of playByPlay.plays || []) {
             const details = play.details || {};
             const isGoal = play.typeDescKey === 'goal' || play.typeCode === 505;
-            if (!isGoal || !(details.emptyNet === true || details.emptyNet === 'true' || details.isEmptyNet === true)) continue;
+            if (!isGoal || play.periodDescriptor?.periodType === 'SO') continue;
             const scorer = String(details.scoringPlayerId || '');
             const scoringTeam = Number(details.eventOwnerTeamId) === homeId ? home : Number(details.eventOwnerTeamId) === awayId ? away : playerTeam.get(scorer);
             if (scoringTeam !== team || !scorer) continue;
+            const explicitEmptyNet = details.emptyNet === true || details.emptyNet === 'true' || details.isEmptyNet === true;
+            const goalieMissingFromEvent = Object.prototype.hasOwnProperty.call(details, 'goalieInNetId') && details.goalieInNetId === null;
+            const emptyNet = explicitEmptyNet || goalieMissingFromEvent;
+            if (!emptyNet) continue;
             const existing = emptyNetGoals.get(scorer) || { playerId: scorer, name: '', goals: 0 };
             existing.goals++;
             existing.name ||= playerNames.get(scorer) || [details.scoringPlayerName].find(Boolean) || '';
@@ -357,7 +363,6 @@ async function getTeamSpecialStats(team, season) {
           }
           gamesProcessed++;
 
-          const shiftRows = shifts.data || [];
           if (shiftRows.length && [...goalieIds.values()].some(ids => ids.size)) {
             const shiftsByPeriodAndTeam = new Map();
             for (const row of shiftRows) {
