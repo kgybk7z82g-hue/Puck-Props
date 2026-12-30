@@ -353,7 +353,8 @@ async function getTeamSpecialStats(team, season) {
             const scoringTeam = Number(details.eventOwnerTeamId) === homeId ? home : Number(details.eventOwnerTeamId) === awayId ? away : playerTeam.get(scorer);
             if (scoringTeam !== team || !scorer) continue;
             const explicitEmptyNet = details.emptyNet === true || details.emptyNet === 'true' || details.isEmptyNet === true;
-            const goalieMissingFromEvent = Object.prototype.hasOwnProperty.call(details, 'goalieInNetId') && details.goalieInNetId === null;
+            // Empty-net events may omit goalieInNetId entirely or return it as null.
+            const goalieMissingFromEvent = details.goalieInNetId == null || Number(details.goalieInNetId) === 0;
             const emptyNet = explicitEmptyNet || goalieMissingFromEvent;
             if (!emptyNet) continue;
             const existing = emptyNetGoals.get(scorer) || { playerId: scorer, name: '', goals: 0 };
