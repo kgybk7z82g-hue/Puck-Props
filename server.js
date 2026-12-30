@@ -10,6 +10,7 @@ const { createTopTenService } = require('./topten');
 const { createFirstGoalsService } = require('./firstgoals');
 const { createTravelService } = require('./travel');
 const { createGoalLeadersService } = require('./goal-leaders');
+const { createRefImpactService } = require('./ref-impact');
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT) || 4173;
 const HOST = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
@@ -120,6 +121,7 @@ const topTenService=createTopTenService({get:topTenJson,teams:[...teamCodeByName
 
 const getFirstGoals = createFirstGoalsService({get:nhlJson,teams:[...teamCodeByName.values()]});
 const getGoalLeaders = createGoalLeadersService({get:nhlJson,teams:[...teamCodeByName.values()]});
+const refImpactService = createRefImpactService({ getNhl: nhlJson, getStats: nhlStatsJson, teams: [...teamCodeByName.values()] });
 const getTravel = createTravelService({getNhl:nhlJson,teams:[...teamCodeByName.values()],fetchJson:async url=>{
   const response=await fetch(url,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(15000)});
   if(!response.ok)throw Error('NHL Flights is unavailable (HTTP '+response.status+'). Please retry shortly.');
@@ -430,6 +432,20 @@ const server = http.createServer(async (req, res) => {
   if (goalLeadersMatch) {
     try { return send(res,200,JSON.stringify(await getGoalLeaders(goalLeadersMatch[1])),'application/json; charset=utf-8'); }
     catch(error) { return send(res,502,JSON.stringify({error:error.message||'Could not load goal leaders.'}),'application/json; charset=utf-8'); }
+  }
+  const refImpactMatch = url.pathname.match(/^\/api\/ref-impact\/(\d{8})$/);
+  if (refImpactMatch) {
+    const season = refImpactMatch[1];
+    if (Number(season.slice(4)) !== Number(season.slice(0, 4)) + 1) return send(res, 400, JSON.stringify({ error: 'Invalid season.' }), 'application/json; charset=utf-8');
+    try { return send(res, 200, JSON.stringify(await refImpactService.seasonData(season, url.searchParams.get('refresh') === '1')), 'application/json; charset=utf-8'); }
+    catch (error) { return send(res, 502, JSON.stringify({ error: error.message || 'Could not load referee penalty data.' }), 'application/json; charset=utf-8'); }
+  }
+  const refMatchupMatch = url.pathname.match(/^\/api\/ref-impact-matchup\/(\d{8})\/(\d+)\/(\d+)\/(\d+)$/);
+  if (refMatchupMatch) {
+    const [, season, gameId, awayId, homeId] = refMatchupMatch;
+    if (Number(season.slice(4)) !== Number(season.slice(0, 4)) + 1) return send(res, 400, JSON.stringify({ error: 'Invalid season.' }), 'application/json; charset=utf-8');
+    try { return send(res, 200, JSON.stringify(await refImpactService.matchup(season, gameId, awayId, homeId)), 'application/json; charset=utf-8'); }
+    catch (error) { return send(res, 502, JSON.stringify({ error: error.message || 'Could not load matchup penalty context.' }), 'application/json; charset=utf-8'); }
   }
   const powerMatch = url.pathname.match(/^\/api\/power-rankings\/(\d{8})$/);
   if (powerMatch) {
